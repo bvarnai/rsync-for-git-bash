@@ -68,6 +68,8 @@ main() {
 
   local -r install_prefix="$1"
   local -r output_zip="$2"
+  local -r msys_usr_prefix="${MSYS_USR_PREFIX:-/usr}"
+  local -r msys_usr_dir="${msys_usr_prefix%/}/"
   STAGING_DIR="$(mktemp -d)"
   local -r staging_dir="${STAGING_DIR}"
 
@@ -91,9 +93,10 @@ main() {
   fi
 
   log "Step 1: Preparing staging directory..."
-  # Package binaries into a flat 'bin' directory
+  # Keep rsync.exe and support DLLs in bin/, and isolate fallback msys-2.0.dll in runtime/.
   local -r bin_dir="${staging_dir}/bin"
-  mkdir -p "${bin_dir}"
+  local -r runtime_dir="${staging_dir}/runtime"
+  mkdir -p -- "${bin_dir}" "${runtime_dir}"
 
   if [[ ! -d "${install_prefix}" ]]; then
     err "Install prefix not found at ${install_prefix}"
@@ -104,8 +107,11 @@ main() {
     err "bin directory not found in install prefix: ${install_prefix}/bin"
   fi
 
+  # Remove any stale runtime DLL from prior local packaging runs so it cannot enter bin/.
+  rm -f -- "${install_prefix}/bin/msys-2.0.dll" "${install_prefix}/bin/MSYS-2.0.DLL"
+
   log "Copying binaries from ${install_prefix}/bin..."
-  cp -rv "${install_prefix}/bin/"* "${bin_dir}/"
+  cp -rv -- "${install_prefix}/bin/"* "${bin_dir}/"
 
   local -r rsync_exe="${bin_dir}/rsync.exe"
   if [[ ! -f "${rsync_exe}" ]]; then
@@ -115,32 +121,49 @@ main() {
   log "Step 2: Resolving MSYS DLL dependencies..."
   # We extract actual file paths from ldd output and filter for MSYS DLLs (located in /usr/...).
   # Windows system DLLs (C:\Windows) are inherently present on the target machine and ignored.
-  
-  # Use a temporary file to store ldd output for better diagnostics if it fails
-  local -r ldd_output="$(mktemp)"
+  local -r ldd_output="${staging_dir}/.ldd_output"
   if ! ldd "${rsync_exe}" > "${ldd_output}"; then
-    cat "${ldd_output}" >&2
+    cat -- "${ldd_output}" >&2
     err "ldd failed on ${rsync_exe}"
   fi
 
   local dll_count=0
+  local dll_name=""
   while IFS= read -r dll_path; do
     if [[ -n "${dll_path}" && -f "${dll_path}" ]]; then
-      log "  -> Copying dependency: $(basename "${dll_path}")"
-      cp -v "${dll_path}" "${bin_dir}/"
-      cp -v "${dll_path}" "${install_prefix}/bin/" || true
+      dll_name="$(basename -- "${dll_path}")"
+      if [[ "${dll_name,,}" == "msys-2.0.dll" ]]; then
+        log "  -> Copying fallback runtime: ${dll_name} -> runtime/msys-2.0.dll"
+        cp -v -- "${dll_path}" "${runtime_dir}/msys-2.0.dll"
+      else
+        log "  -> Copying dependency: ${dll_name}"
+        cp -v -- "${dll_path}" "${bin_dir}/"
+        cp -v -- "${dll_path}" "${install_prefix}/bin/" || true
+      fi
       dll_count=$((dll_count + 1))
     fi
-  done < <(awk '$3 ~ /^\/usr\/.*\.dll$/ {print $3}' "${ldd_output}" | sort -u)
-  rm -f "${ldd_output}"
+  done < <(awk -v prefix="${msys_usr_dir}" 'index(tolower($3), tolower(prefix)) == 1 && tolower($3) ~ /\.dll$/ {print $3}' "${ldd_output}" | sort -u)
+  rm -f -- "${ldd_output}"
 
   log "Copied $dll_count MSYS DLL dependencies."
 
-  log "Step 2.5: Copying readme and versions..."
-  local -r script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
-  local -r project_root="$(dirname "${script_dir}")"
+  # Verify runtime DLL isolation invariants before archiving.
+  if [[ -e "${bin_dir}/msys-2.0.dll" || -e "${bin_dir}/MSYS-2.0.DLL" ]]; then
+    err "msys-2.0.dll must not be present in ${bin_dir}"
+  fi
+  if [[ -e "${install_prefix}/bin/msys-2.0.dll" || -e "${install_prefix}/bin/MSYS-2.0.DLL" ]]; then
+    err "msys-2.0.dll must not be present in ${install_prefix}/bin"
+  fi
+  if [[ ! -f "${runtime_dir}/msys-2.0.dll" ]]; then
+    err "Fallback runtime msys-2.0.dll missing from ${runtime_dir}"
+  fi
 
-  local -a zip_files=("bin")
+  log "Step 2.5: Copying readme and versions..."
+  local script_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
+  local -r project_root="$(dirname -- "${script_dir}")"
+
+  local -a zip_files=("bin" "runtime")
 
   if [[ -f "${project_root}/RELEASE_README.md" ]]; then
     cp "${project_root}/RELEASE_README.md" "${staging_dir}/README.md"

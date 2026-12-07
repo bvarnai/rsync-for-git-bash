@@ -4,6 +4,16 @@
 
 This package contains a standalone build of `rsync` compiled for Git for Windows (Git Bash). It is linked against the target Git for Windows `msys-2.0.dll` runtime to prevent Application Binary Interface (ABI) mismatch errors.
 
+## Package layout & installation
+
+- `bin/`: Contains `rsync.exe` and its non-runtime support DLLs (`msys-crypto-*.dll`, `msys-iconv-*.dll`, `msys-lz4-*.dll`, `msys-xxhash-*.dll`, `msys-zstd-*.dll`).
+- `runtime/`: Contains the fallback `msys-2.0.dll` isolated outside `bin/` so Git Bash and MSYS2 load their own `/usr/bin/msys-2.0.dll` first.
+
+Configure `PATH` for your environment:
+
+- **Git Bash / MSYS2:** Add only `bin/` to `PATH` (for example, `export PATH="$HOME/rsync-git-bash/bin:$PATH"` in `~/.bashrc`). Never prepend `runtime/` ahead of `/usr/bin` in POSIX shell profiles, or `rsync` and `/usr/bin/ssh` will load `msys-2.0.dll` from different directories.
+- **Standalone (`cmd.exe` / PowerShell):** Add `bin/` to Windows `PATH`, and append `runtime/` to Windows `PATH` after any MSYS2 `/usr/bin` entries so `rsync.exe` falls back to `runtime/msys-2.0.dll` when `/usr/bin` is absent.
+
 ## About rsync
 
 `rsync` is an open-source utility that provides fast incremental file transfer.

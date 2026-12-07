@@ -33,8 +33,8 @@ A successful run produces:
 
 | Path | Description |
 | :--- | :--- |
-| `build/rsync/bin/rsync.exe` | Compiled binary alongside its MSYS runtime DLLs |
-| `dist/rsync-<rsync_version>-for-git-<git_version>-64-bit.zip` | Release archive containing `bin/`, `README.md`, `VERSIONS.md`, and `LICENSE` |
+| `build/rsync/bin/rsync.exe` | Compiled binary alongside its non-runtime support DLLs |
+| `dist/rsync-<rsync_version>-for-git-<git_version>-64-bit.zip` | Release archive containing `bin/`, `runtime/`, `README.md`, `VERSIONS.md`, and `LICENSE` |
 | `dist/rsync-<rsync_version>-for-git-<git_version>-64-bit.zip.sha256` | SHA-256 checksum for the archive |
 | `RELEASE_VERSIONS.md` | Component version and commit metadata (packaged as `VERSIONS.md`) |
 
@@ -66,7 +66,7 @@ A successful run produces:
    ./scripts/generate-versions-md.sh 2.56.0.windows.2 deps/rsync deps/git-sdk-64 RELEASE_VERSIONS.md
    ```
 
-5. **Package the archive and SHA-256 checksum** (copies `rsync.exe` and all `/usr/*.dll` dependencies from `ldd` into `bin/`, plus `README.md`, `VERSIONS.md`, and `LICENSE`):
+5. **Package the archive and SHA-256 checksum** (copies `rsync.exe` and non-runtime `/usr/*.dll` support dependencies into `bin/`, isolates `msys-2.0.dll` in `runtime/`, and bundles `README.md`, `VERSIONS.md`, and `LICENSE`):
    ```bash
    mkdir -p dist
    ./scripts/run-in-sdk.sh \

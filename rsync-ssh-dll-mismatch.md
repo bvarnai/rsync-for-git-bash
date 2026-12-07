@@ -29,11 +29,11 @@ When `rsync` spawns `ssh`, it passes these Windows handles to the child process,
 
 During initialization, `ssh` maps the inherited IPC pipes to its standard streams using `dup2()` or `dup()`, allowing `rsync` to write to `stdout` and `ssh` to read from `stdin`.
 
-### 3. Path hazard (DLL mismatch)
+### 3. Path hazard (DLL mismatch and `installation_root` isolation)
 
-The `dup()` failure occurs when the parent and child processes load different versions of `msys-2.0.dll`. This typically happens when `PATH` exposes multiple MSYS distributions.
+The `dup()` failure or immediate child exit occurs when processes in the same execution tree load `msys-2.0.dll` from conflicting builds **or from different directory paths on disk**.
 
-**Example scenario:**
+1. **Version mismatch across MSYS distributions:**
 
 | Component   | Discovered path                        | Linked runtime          |
 | ----------- | -------------------------------------- | ----------------------- |
@@ -42,14 +42,26 @@ The `dup()` failure occurs when the parent and child processes load different ve
 
 If `rsync.exe` runs from a standalone MSYS2 installation, it initializes a shared memory region using the schema of its `msys-2.0.dll`. When it spawns `ssh.exe`, the OS loader resolves `ssh.exe` dependencies via `PATH`; if `PATH` points to Git for Windows, `ssh.exe` loads a different build of `msys-2.0.dll`.
 
+2. **Directory-path mismatch (`installation_root` / `installation_key`) in MSYS2/Cygwin 3.5+/3.6+:**
+
+Recent MSYS2/Cygwin runtimes key `cygheap` and shared-memory IPC (`installation_key`) to the directory path of `msys-2.0.dll` (`installation_root`). Because the Windows PE DLL loader always searches the executable's own directory before `PATH`, bundling `msys-2.0.dll` inside `bin/` next to `rsync.exe` forces `rsync.exe` to load `<install>\bin\msys-2.0.dll` while `bash` and `/usr/bin/ssh` load `<git-or-msys>\usr\bin\msys-2.0.dll`. Even when both DLL files are byte-for-byte identical (`sha256sum` match), the distinct `installation_root` breaks parent/child handoff:
+
+- Running `rsync --version` directly from `bash` exits silently with code `127`.
+- Starting `rsync.exe` from a native Windows process fails as soon as `rsync` spawns `/usr/bin/ssh`, causing `ssh` to terminate immediately and `rsync` to fail with `connection unexpectedly closed (0 bytes received so far)` (`code 12`).
+
 ### Mechanism of failure
 
-1. `rsync` (DLL version A) passes Windows pipe handles to `ssh`.
-2. `ssh` (DLL version B) attaches to the MSYS shared memory region created by `rsync`.
-3. Because the shared memory schema differs between versions, `ssh` cannot interpret the internal PID map or FD translation table.
-4. When `ssh` calls `dup()` to assign the inherited handles to `in/out/err` (`0`, `1`, `2`), the translation fails because the internal structures are invalid under DLL version B.
-5. `dup()` returns `-1`, triggering `ssh dup() in/out/err failed`, and the IPC handshake hangs or aborts.
+1. `rsync` (DLL version A or `installation_root` A) passes Windows pipe handles to `ssh` (or receives inherited handles from `bash`).
+2. `ssh` (DLL version B or `installation_root` B) attaches to or fails to locate the MSYS shared memory / `cygheap` context created by the parent.
+3. Because the shared memory schema or `installation_key` differs, handle and FD translation fails (`dup()` returns `-1`, triggering `ssh dup() in/out/err failed`, or the process aborts during runtime initialization).
 
 ### Resolution
 
-Every process in the execution tree must load binary-compatible `msys-2.0.dll` builds. They do not need to be the same physical file on disk, but their internal data structures and shared memory schemas must match (in practice, identical builds).
+Every process in the execution tree must load binary-compatible `msys-2.0.dll` builds **from the exact same directory path (`installation_root`)**. Separate copies of an identical `msys-2.0.dll` in different directories are not interchangeable under MSYS2/Cygwin 3.5+/3.6+.
+
+To support both Git Bash / MSYS2 and standalone native Windows (`cmd.exe` / PowerShell) without triggering a dual-path conflict:
+
+- `bin/` contains `rsync.exe` and non-runtime support DLLs (`msys-crypto-*.dll`, `msys-iconv-*.dll`, `msys-lz4-*.dll`, `msys-xxhash-*.dll`, `msys-zstd-*.dll`), and must never contain `msys-2.0.dll`.
+- `runtime/` holds the fallback `msys-2.0.dll` outside `bin/`.
+- **Inside Git Bash / MSYS2:** `/etc/profile` places `/usr/bin` ahead of Windows `PATH`. Windows checks `bin/` (no `msys-2.0.dll`), searches `PATH`, and loads `/usr/bin/msys-2.0.dll` so `bash`, `rsync.exe`, and `/usr/bin/ssh` share the same `installation_root`. Never prepend `runtime/` ahead of `/usr/bin` in POSIX shell profiles (such as `~/.bashrc`), or Windows will load `runtime/msys-2.0.dll` and reintroduce the dual-path failure.
+- **Standalone (`cmd.exe` / PowerShell):** When `/usr/bin` is not on `PATH`, appending `runtime/` to Windows `PATH` lets Windows resolve `runtime/msys-2.0.dll` as a fallback while `ssh` resolves to native Windows OpenSSH.
