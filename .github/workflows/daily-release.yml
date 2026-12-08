@@ -16,7 +16,7 @@ jobs:
       tag_name: ${{ steps.check.outputs.tag_name }}
       sdk_commit: ${{ steps.resolve.outputs.sdk_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -63,7 +63,7 @@ jobs:
       issues: write
     steps:
       - name: Download artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: rsync-${{ needs.Check.outputs.rsync_ver }}-for-git-${{ needs.Check.outputs.git_ver }}-64-bit.zip
           path: ./dist

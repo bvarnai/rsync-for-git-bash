@@ -37,7 +37,7 @@ jobs:
         shell: bash
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Dependencies
         run: |
@@ -121,7 +121,7 @@ jobs:
           MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "${SMOKE_DIR_WIN}\\smoke.cmd"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.pkg-name.outputs.zip_name }}
           path: |
