@@ -13,7 +13,7 @@ Because the MSYS2 runtime lacks Application Binary Interface (ABI) stability, ru
 This project resolves the compatibility mismatch by:
 1. Identifying the exact `git-sdk-64` commit used to build a specific version of Git for Windows.
 2. Building `rsync` from source within that SDK environment.
-3. Packaging `rsync.exe` with the minimal set of required DLLs from the same SDK.
+3. Packaging `rsync.exe` and its non-runtime support DLLs in `bin/`, with the fallback `msys-2.0.dll` isolated in a sibling `runtime/` directory.
 
 This keeps the binary compatible with the target Git for Windows runtime.
 
@@ -65,9 +65,9 @@ scoop install bvarnai-bucket/rsync-for-git-bash
 1. Go to the project's **Releases** page.
 2. Download the `.zip` archive matching your version of Git for Windows.
 3. Extract the archive to a directory of your choice (e.g., `C:\tools\rsync-git-bash` or `~/rsync-git-bash` in Git Bash).
-4. Add the `bin` subdirectory to your `PATH`:
-   - **Git Bash:** Add `export PATH="$HOME/rsync-git-bash/bin:$PATH"` to `~/.bashrc`.
-   - **Windows:** Add the absolute path to the `bin` folder to your Environment Variables.
+4. Configure `PATH` according to your shell environment:
+   - **Git Bash / MSYS2:** Add only `bin` to `PATH` (for example, `export PATH="$HOME/rsync-git-bash/bin:$PATH"` in `~/.bashrc`) so `rsync.exe` resolves the host `/usr/bin/msys-2.0.dll`. Never prepend `runtime/` ahead of `/usr/bin` in POSIX shell profiles.
+   - **Windows (`cmd.exe` / PowerShell):** Add the `bin` folder to your Windows Environment Variables `PATH`, and append the `runtime` folder to Windows `PATH` only for standalone `cmd.exe` / PowerShell usage (it remains after `/usr/bin` in Git Bash / MSYS2).
 5. Open a new Git Bash terminal and verify with `rsync --version`.
 
 ## Building from source

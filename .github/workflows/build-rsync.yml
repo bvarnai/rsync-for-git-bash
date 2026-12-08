@@ -37,7 +37,7 @@ jobs:
         shell: bash
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Dependencies
         run: |
@@ -68,8 +68,60 @@ jobs:
           bash ./scripts/run-in-sdk.sh \
             "bash '${REPO_ROOT_UNIX}/scripts/package-rsync.sh' '${REPO_ROOT_UNIX}/build/rsync' '${REPO_ROOT_UNIX}/dist/${{ steps.pkg-name.outputs.zip_name }}'"
 
+      - name: Verify package layout and smoke test
+        run: |
+          ZIP_PATH="dist/${{ steps.pkg-name.outputs.zip_name }}"
+          ZIP_LIST="$(unzip -Z1 "${ZIP_PATH}" | tr -d '\r')"
+
+          if ! grep -Fxiq "bin/rsync.exe" <<< "${ZIP_LIST}"; then
+            echo "Error: bin/rsync.exe missing from ${ZIP_PATH}" >&2
+            exit 1
+          fi
+          if grep -Fxiq "bin/msys-2.0.dll" <<< "${ZIP_LIST}"; then
+            echo "Error: bin/msys-2.0.dll must not be present in ${ZIP_PATH}" >&2
+            exit 1
+          fi
+          if ! grep -Fxiq "runtime/msys-2.0.dll" <<< "${ZIP_LIST}"; then
+            echo "Error: runtime/msys-2.0.dll missing from ${ZIP_PATH}" >&2
+            exit 1
+          fi
+
+          SMOKE_DIR="$(mktemp -d "${PWD}/smoke-test.XXXXXX")"
+          trap 'rm -rf -- "${SMOKE_DIR}"' EXIT
+          unzip -q "${ZIP_PATH}" -d "${SMOKE_DIR}"
+
+          if [[ ! -f "${SMOKE_DIR}/bin/rsync.exe" ]]; then
+            echo "Error: extracted bin/rsync.exe missing" >&2
+            exit 1
+          fi
+          if [[ -e "${SMOKE_DIR}/bin/msys-2.0.dll" || -e "${SMOKE_DIR}/bin/MSYS-2.0.DLL" ]]; then
+            echo "Error: extracted bin/msys-2.0.dll must not exist" >&2
+            exit 1
+          fi
+          if [[ ! -f "${SMOKE_DIR}/runtime/msys-2.0.dll" ]]; then
+            echo "Error: extracted runtime/msys-2.0.dll missing" >&2
+            exit 1
+          fi
+
+          SMOKE_DIR_WIN="$(cygpath -w "${SMOKE_DIR}")"
+          SMOKE_DIR_UNIX="$(cygpath -u "${SMOKE_DIR_WIN}")"
+
+          echo "Running Git Bash / MSYS2 SDK smoke test..."
+          bash ./scripts/run-in-sdk.sh \
+            "export PATH=\"\${PATH}:${SMOKE_DIR_UNIX}/bin:${SMOKE_DIR_UNIX}/runtime\" && ldd '${SMOKE_DIR_UNIX}/bin/rsync.exe' && ldd '${SMOKE_DIR_UNIX}/bin/rsync.exe' | grep -q 'msys-2.0.dll => /usr/bin/msys-2.0.dll' && '${SMOKE_DIR_UNIX}/bin/rsync.exe' --version"
+
+          echo "Running standalone cmd.exe smoke test..."
+          printf '%s\r\n' \
+            '@echo off' \
+            "set \"PATH=${SMOKE_DIR_WIN}\\bin;${SMOKE_DIR_WIN}\\runtime;%SystemRoot%\\System32;%SystemRoot%\"" \
+            'where rsync.exe || exit /b 1' \
+            'where msys-2.0.dll || exit /b 1' \
+            'rsync.exe --version || exit /b 1' \
+            > "${SMOKE_DIR}/smoke.cmd"
+          MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "${SMOKE_DIR_WIN}\\smoke.cmd"
+
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.pkg-name.outputs.zip_name }}
           path: |
