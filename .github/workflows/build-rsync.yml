@@ -111,7 +111,14 @@ jobs:
             "export PATH=\"\${PATH}:${SMOKE_DIR_UNIX}/bin:${SMOKE_DIR_UNIX}/runtime\" && ldd '${SMOKE_DIR_UNIX}/bin/rsync.exe' && ldd '${SMOKE_DIR_UNIX}/bin/rsync.exe' | grep -q 'msys-2.0.dll => /usr/bin/msys-2.0.dll' && '${SMOKE_DIR_UNIX}/bin/rsync.exe' --version"
 
           echo "Running standalone cmd.exe smoke test..."
-          MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "set \"PATH=${SMOKE_DIR_WIN}\\bin;${SMOKE_DIR_WIN}\\runtime;%SystemRoot%\\System32;%SystemRoot%\" && rsync.exe --version"
+          printf '%s\r\n' \
+            '@echo off' \
+            "set \"PATH=${SMOKE_DIR_WIN}\\bin;${SMOKE_DIR_WIN}\\runtime;%SystemRoot%\\System32;%SystemRoot%\"" \
+            'where rsync.exe || exit /b 1' \
+            'where msys-2.0.dll || exit /b 1' \
+            'rsync.exe --version || exit /b 1' \
+            > "${SMOKE_DIR}/smoke.cmd"
+          MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "${SMOKE_DIR_WIN}\\smoke.cmd"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
